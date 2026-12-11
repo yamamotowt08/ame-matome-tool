@@ -39,6 +39,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
   font-family: "Yu Gothic UI", "Yu Gothic", "Meiryo", "Hiragino Sans", sans-serif;
@@ -74,6 +75,8 @@ select {
   font: inherit; color: var(--text); background: var(--input);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%;
 }
+.modes { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; }
+.modes label { cursor: pointer; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 0; }
 .drop {
   border: 2px dashed var(--line); border-radius: 10px; background: var(--drop);
@@ -102,7 +105,7 @@ footer a { color: var(--muted); }
 <body>
 <main>
   <h1>10分雨量まとめツール</h1>
-  <p class="example"><b>たとえば：</b>月ごとの雨量のファイル（CSV か Excel。1999年1月〜2026年12月の 336 個）を入れて地点をえらぶと、1つの Excel に「1999」〜「2026」のシートができます。どのシートも A 列が10分おきの日時、B 列がその地点の雨量です。</p>
+  <p class="example"><b>たとえば：</b>月ごとの雨量のファイル（CSV か Excel。1999年1月〜2026年12月の 336 個）を入れて地点をえらぶと、年ごとの Excel ができます。年はファイルの名前ではなく、中に書いてある日付で分けます。どれも A 列が10分おきの日時、B 列がその地点の雨量です。</p>
 
   <!-- 1 ファイルを入れる -->
   <section class="step" id="step1">
@@ -131,7 +134,11 @@ footer a { color: var(--muted); }
   <!-- 3 Excel を作る -->
   <section class="step off" id="step3">
     <h2><span class="num">3</span>Excel を作る</h2>
-    <p class="hint">年ごとのシートが入った Excel を 1 つ作って保存します。28 年分で数十秒かかります。</p>
+    <p class="hint">年は、ファイルの名前ではなく、中に書いてある日付で分けます（名前の年がちがっていても大丈夫です）。</p>
+    <div class="modes" id="modeRow">
+      <label><input type="radio" name="mode" value="files" checked> 1 年ごとに別の Excel（ZIP 1 つにまとめて保存）</label>
+      <label><input type="radio" name="mode" value="sheets"> 1 つの Excel に年ごとのシート</label>
+    </div>
     <button type="button" class="main" id="make">Excel を作る</button>
     <progress id="makeBar" hidden></progress>
     <div class="status" id="makeStatus"></div>
@@ -140,7 +147,7 @@ footer a { color: var(--muted); }
 
   <footer>
     <span>Excel の読み込み：SheetJS　保存：JSZip</span>
-    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.2.0</span>
+    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.3.0</span>
   </footer>
 </main>
 
@@ -500,7 +507,54 @@ function showReadStatus() {
   if (state.failed.length) {
     h += `<details${state.files.length ? '' : ' open'}><summary class="warn">読めなかったファイル ${state.failed.length} 個</summary><ul>${state.failed.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
   }
+  const mm = nameMismatches();
+  if (mm.length) {
+    h += `<details open><summary class="warn">ファイル名と中身の年がちがうファイル ${mm.length} 個（中に書いてある日付で入れています）</summary><ul>${mm.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
+  }
   $('readStatus').innerHTML = h;
+}
+
+// 「0:10〜24:00」（その時刻までの 10 分）か「0:00〜23:50」かを、ファイルの最初の時刻で見る
+function endLabeled() {
+  let end = 0, start = 0;
+  for (const b of state.blocks) {
+    if (b.saw24 || b.lo % PER_DAY === 1) end++;
+    else if (b.lo % PER_DAY === 0) start++;
+  }
+  return end >= start;
+}
+function yearOfTick(t, end) { return ymd(Math.floor((t - (end ? 1 : 0)) / PER_DAY))[0]; }
+
+// ファイル名の年（1999、199905、19990501、平成11年、H11 など）
+function nameYear(name) {
+  const s = name.normalize('NFKC');
+  let m = /(?<!\d)((?:19|20)\d{2})(?=\D|$|\d{2}(?!\d)|\d{4}(?!\d))/.exec(s);
+  if (m) return +m[1];
+  m = /(平成|令和|昭和)\s*(元|\d{1,2})\s*年/.exec(s) || /(?<![A-Za-z])([HRS])(\d{1,2})(?!\d)/.exec(s);
+  if (m) return ERA[m[1]] + (m[2] === '元' ? 1 : +m[2]);
+  return null;
+}
+function nameMismatches() {
+  const end = endLabeled(), byFile = new Map();
+  for (const b of state.blocks) {
+    const f = byFile.get(b.file) || { lo: Infinity, hi: -Infinity };
+    f.lo = Math.min(f.lo, b.lo); f.hi = Math.max(f.hi, b.hi);
+    byFile.set(b.file, f);
+  }
+  const out = [];
+  for (const [file, f] of byFile) {
+    const ny = nameYear(file);
+    if (ny == null || (ny >= yearOfTick(f.lo, end) && ny <= yearOfTick(f.hi, end))) continue;
+    const a = ymText(f.lo), z = ymText(f.hi - 1);
+    out.push(`${file}：中身は ${a === z ? a : `${a}〜${z}`}`);
+  }
+  return out.sort(natCmp);
+}
+
+function updateModeRow() {
+  // 1 年分しかないときは、えらぶ必要がないので出さない
+  const st = state.stations.get($('station').value), end = endLabeled();
+  $('modeRow').hidden = !st || yearOfTick(st.lo, end) === yearOfTick(st.hi, end);
 }
 
 function fillStations() {
@@ -512,18 +566,16 @@ function fillStations() {
   const on = list.length > 0;
   $('step2').classList.toggle('off', !on);
   $('step3').classList.toggle('off', !on);
+  updateModeRow();
 }
 
 // ---------- 3. まとめる ----------
 function round7(v) { return parseFloat(v.toPrecision(7)); }
 
 function buildSeries(key) {
-  let lo = Infinity, hi = -Infinity, end = 0, start = 0;
+  let lo = Infinity, hi = -Infinity;
   const parts = [];
   for (const b of state.blocks) {
-    // 「0:10〜24:00」（その時刻までの 10 分）か「0:00〜23:50」かを、ファイルの最初の時刻で見る
-    if (b.saw24 || b.lo % PER_DAY === 1) end++;
-    else if (b.lo % PER_DAY === 0) start++;
     for (const c of b.cols) if (c.key === key) {
       parts.push([b, c]);
       lo = Math.min(lo, b.lo); hi = Math.max(hi, b.hi);
@@ -547,7 +599,7 @@ function buildSeries(key) {
       }
     }
   }
-  return { lo, hi, vals, texts, conflicts, end: end >= start };
+  return { lo, hi, vals, texts, conflicts, end: endLabeled() };
 }
 
 function yearRanges(sr) {
@@ -606,7 +658,7 @@ function sheetXml(sr, yr, label) {
   return out.join('');
 }
 
-async function writeXlsx(sheets, onProgress) {
+async function writeXlsx(sheets, onProgress, type = 'blob') {
   const zip = new JSZip();
   const enc = new TextEncoder();
   const n = sheets.length;
@@ -625,10 +677,20 @@ async function writeXlsx(sheets, onProgress) {
     await new Promise(r => setTimeout(r));
   }
   return zip.generateAsync(
-    { type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 }, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    { type, compression: 'DEFLATE', compressionOptions: { level: 6 }, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
     m => onProgress('Excel にまとめています', 0.4 + m.percent / 100 * 0.6));
 }
 
+// Windows のエクスプローラーで ZIP の中の日本語の名前が化けないように、Shift_JIS で書く
+function sjisEncoder() {
+  try {
+    const cp = window.cptable;
+    if (cp && cp.utils && cp.utils.encode && cp.utils.encode(932, 'テスト').length === 6) {
+      return s => Uint8Array.from(cp.utils.encode(932, s));
+    }
+  } catch (e) { /* なければふつうの UTF-8 のまま */ }
+  return null;
+}
 function fileSafe(s) { return s.replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || '地点'; }
 function fmtSize(b) { return b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`; }
 function fmtMm(v) { return v.toLocaleString('ja-JP', { maximumFractionDigits: 1, minimumFractionDigits: 1 }); }
@@ -648,17 +710,37 @@ async function make() {
     await new Promise(r => setTimeout(r));
     const sr = buildSeries(st.key);
     const years = yearRanges(sr);
-    const sheets = years.map(yr => ({ name: String(yr.y), make: () => sheetXml(sr, yr, st.label) }));
-    const blob = await writeXlsx(sheets, say);
+    const sheetOf = yr => ({ name: String(yr.y), make: () => sheetXml(sr, yr, st.label) });
+    const base = `10分雨量_${fileSafe(st.label)}`;
     const y0 = years[0].y, y1 = years[years.length - 1].y;
-    const name = `10分雨量_${fileSafe(st.label)}_${y0 === y1 ? y0 : `${y0}-${y1}`}.xlsx`;
+    let blob, name, note = '';
+    if (years.length > 1 && document.querySelector('input[name=mode]:checked').value === 'files') {
+      // 1 年ごとに別の Excel を作って、ZIP 1 つにまとめる
+      const zip = new JSZip();
+      for (let i = 0; i < years.length; i++) {
+        const yr = years[i];
+        const data = await writeXlsx([sheetOf(yr)],
+          (t, p) => say(`${yr.y} 年の Excel を作っています（${i + 1} / ${years.length}）`, (i + (p || 0)) / years.length * 0.97), 'uint8array');
+        zip.file(`${base}_${yr.y}.xlsx`, data);
+      }
+      say('ZIP にまとめています', 0.98);
+      const opt = { type: 'blob', compression: 'STORE', mimeType: 'application/zip' };
+      const sj = sjisEncoder();
+      if (sj) opt.encodeFileName = sj;
+      blob = await zip.generateAsync(opt);
+      name = `${base}_${y0}-${y1}.zip`;
+      note = `中に ${years.length} 個の Excel（${base}_${y0}.xlsx 〜 ${base}_${y1}.xlsx）が入っています。ZIP を右クリックして「すべて展開」で取り出せます。<br>`;
+    } else {
+      blob = await writeXlsx(years.map(sheetOf), say);
+      name = `${base}_${y0 === y1 ? y0 : `${y0}-${y1}`}.xlsx`;
+    }
     if (lastUrl) URL.revokeObjectURL(lastUrl);
     lastUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = lastUrl; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     bar.hidden = true;
-    $('makeStatus').innerHTML = `<b class="ok">できました</b>　${esc(name)}（${fmtSize(blob.size)}）<br>`
+    $('makeStatus').innerHTML = `<b class="ok">できました</b>　${esc(name)}（${fmtSize(blob.size)}）<br>` + note
       + `<span class="small">保存されないときは <a href="${lastUrl}" download="${esc(name)}">ここを押す</a>。`
       + (sr.end ? '日時は「その時刻までの 10 分間」の雨量です。24:00 は Excel では次の日の 0:00 と出ます。' : '日時は「その時刻からの 10 分間」の雨量です。')
       + '</span>'
@@ -693,6 +775,7 @@ $('pickFiles').onclick = () => $('fileInput').click();
 $('dirInput').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 $('fileInput').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 $('make').onclick = make;
+$('station').onchange = updateModeRow;
 $('resetLink').onclick = e => { e.preventDefault(); if (!state.busy) resetAll(); };
 
 const drop = $('drop');
