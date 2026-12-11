@@ -102,21 +102,21 @@ footer a { color: var(--muted); }
 <body>
 <main>
   <h1>10分雨量まとめツール</h1>
-  <p class="example"><b>たとえば：</b>月ごとの雨量の Excel（1999年1月〜2026年12月の 336 個）を入れて地点をえらぶと、1つの Excel に「1999」〜「2026」のシートができます。どのシートも A 列が10分おきの日時、B 列がその地点の雨量です。</p>
+  <p class="example"><b>たとえば：</b>月ごとの雨量のファイル（CSV か Excel。1999年1月〜2026年12月の 336 個）を入れて地点をえらぶと、1つの Excel に「1999」〜「2026」のシートができます。どのシートも A 列が10分おきの日時、B 列がその地点の雨量です。</p>
 
   <!-- 1 ファイルを入れる -->
   <section class="step" id="step1">
-    <h2><span class="num">1</span>月ごとの Excel を入れる</h2>
-    <p class="hint">フォルダごとドラッグするか、「フォルダをえらぶ」を押してください。ファイルはこのパソコンの中で読むだけで、どこにも送りません。</p>
+    <h2><span class="num">1</span>月ごとのファイル（CSV・Excel）を入れる</h2>
+    <p class="hint">「ファイルをえらぶ」を押して、<b>Ctrl ＋ A</b> で全部えらぶか、<b>Ctrl を押しながらクリック</b>で何個でもえらべます。何回かに分けて入れても大丈夫です。ファイルはこのパソコンの中で読むだけで、どこにも送りません。</p>
     <div class="drop" id="drop">
-      ここにフォルダかファイルをドラッグ
+      ここにファイルかフォルダをドラッグ
       <div class="row">
+        <button type="button" class="main" id="pickFiles">ファイルをえらぶ</button>
         <button type="button" id="pickDir">フォルダをえらぶ</button>
-        <button type="button" id="pickFiles">ファイルをえらぶ</button>
       </div>
     </div>
     <input type="file" id="dirInput" webkitdirectory multiple hidden>
-    <input type="file" id="fileInput" multiple accept=".xls,.xlsx,.xlsm,.xlsb" hidden>
+    <input type="file" id="fileInput" multiple accept=".csv,.xls,.xlsx,.xlsm,.xlsb" hidden>
     <progress id="readBar" hidden></progress>
     <div class="status" id="readStatus"></div>
   </section>
@@ -140,7 +140,7 @@ footer a { color: var(--muted); }
 
   <footer>
     <span>Excel の読み込み：SheetJS　保存：JSZip</span>
-    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.0.0</span>
+    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.1.0</span>
   </footer>
 </main>
 
@@ -151,7 +151,7 @@ const DAY_MS = 86400000;
 const EXCEL_1970 = 25569;               // 1970/1/1 の Excel の日付番号
 const PER_DAY = 144;                    // 1 日の 10 分の数
 const MAX_COLS = 300;
-const EXCEL_EXT = /\.(xlsx|xlsm|xls|xlsb)$/i;
+const DATA_EXT = /\.(csv|xlsx|xlsm|xls|xlsb)$/i;
 
 // ---------- 日付 ----------
 // tick = Excel の日付番号 × 144（10 分を 1 とした通し番号）
@@ -264,9 +264,44 @@ function sheetReader(ws) {
   return { range, get };
 }
 
+// ---------- CSV を読む ----------
+function decodeText(buf) {
+  const u8 = new Uint8Array(buf);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(u8).replace(/^﻿/, ''); }
+  catch (e) { return new TextDecoder('shift_jis').decode(u8); }    // 日本の CSV はたいてい Shift_JIS
+}
+function parseCsv(text) {
+  const head = text.slice(0, 20000);
+  const delim = (head.match(/\t/g) || []).length > (head.match(/,/g) || []).length ? '\t' : ',';
+  const rows = [];
+  let row = [], field = '', quoted = false;
+  for (let i = 0, n = text.length; i < n; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch !== '"') field += ch;
+      else if (text[i + 1] === '"') { field += '"'; i++; }
+      else quoted = false;
+    } else if (ch === '"' && field === '') quoted = true;
+    else if (ch === delim) { row.push(field); field = ''; }
+    else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+    else if (ch !== '\r') field += ch;
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+function csvReader(rows) {
+  let width = 1;
+  for (const r of rows) if (r.length > width) width = r.length;
+  const get = (r, c) => { const v = rows[r] && rows[r][c]; return v ? { t: 's', v } : undefined; };
+  return { range: { s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: width - 1 } }, get };
+}
+
 function analyzeSheet(ws) {
   if (!ws || !ws['!ref']) return null;
-  const { range, get } = sheetReader(ws);
+  return analyzeGrid(sheetReader(ws));
+}
+
+function analyzeGrid({ range, get }) {
   const R0 = range.s.r, C0 = range.s.c;
   const nR = range.e.r - R0 + 1, nC = Math.min(range.e.c - C0 + 1, MAX_COLS);
   if (nR < 24) return null;
@@ -369,6 +404,13 @@ function keyOf(label) { return label.normalize('NFKC').replace(/\s+/g, ''); }
 
 async function readWorkbook(file) {
   const buf = await file.arrayBuffer();
+  if (/\.csv$/i.test(file.name)) {
+    const b = analyzeGrid(csvReader(parseCsv(decodeText(buf))));
+    if (!b) return { blocks: [], errors: ['中身がほとんどありません'] };
+    if (b.error) return { blocks: [], errors: [b.error] };
+    for (const c of b.cols) c.key = keyOf(c.label);
+    return { blocks: [b], errors: [] };
+  }
   const wb = XLSX.read(buf, { type: 'array', cellNF: true, dense: true, cellFormula: false, cellHTML: false });
   const blocks = [], errors = [];
   for (const name of wb.SheetNames) {
@@ -402,11 +444,12 @@ function natCmp(a, b) { return a.localeCompare(b, 'ja', { numeric: true }); }
 
 async function addFiles(list) {
   if (state.busy) return;
-  const files = list.filter(f => EXCEL_EXT.test(f.name) && !f.name.startsWith('~$'))
-    .filter(f => { const k = `${f.webkitRelativePath || f.name}|${f.size}|${f.lastModified}`; if (state.seen.has(k)) return false; state.seen.add(k); return true; })
+  const files = list.filter(f => DATA_EXT.test(f.name) && !f.name.startsWith('~$'))
+    // 同じファイルを 2 回入れても 1 回分だけ読む
+    .filter(f => { const k = `${f.name}|${f.size}|${f.lastModified}`; if (state.seen.has(k)) return false; state.seen.add(k); return true; })
     .sort((a, b) => natCmp(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
   if (!files.length) {
-    $('readStatus').innerHTML = state.files.length ? $('readStatus').innerHTML : '<span class="warn">Excel のファイル（.xlsx・.xls）が見つかりませんでした。</span>';
+    if (!state.files.length) $('readStatus').innerHTML = '<span class="warn">CSV か Excel のファイル（.csv・.xlsx・.xls）が見つかりませんでした。</span>';
     return;
   }
   state.busy = true;
