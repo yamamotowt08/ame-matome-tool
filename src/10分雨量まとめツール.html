@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>10分雨量まとめツール</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f4f2;
+  --card: #fcfcfb;
+  --line: #dcdbd6;
+  --text: #0b0b0b;
+  --text2: #52514e;
+  --muted: #7a7974;
+  --accent: #2a78d6;
+  --accent-text: #ffffff;
+  --drop: #eef4fc;
+  --good: #008300;
+  --bad: #c2410c;
+  --input: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #121211;
+    --card: #1a1a19;
+    --line: #3a3a37;
+    --text: #ffffff;
+    --text2: #c3c2b7;
+    --muted: #93928a;
+    --accent: #3987e5;
+    --drop: #1c2633;
+    --good: #4cb84c;
+    --bad: #f08a5d;
+    --input: #232321;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: "Yu Gothic UI", "Yu Gothic", "Meiryo", "Hiragino Sans", sans-serif;
+  font-size: 15px; line-height: 1.6;
+}
+main { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
+h1 { font-size: 24px; margin: 0 0 8px; }
+.example {
+  background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+  border-radius: 8px; padding: 10px 14px; margin: 0 0 20px; color: var(--text2);
+}
+.example b { color: var(--text); }
+section.step {
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 16px 18px 18px; margin: 0 0 16px;
+}
+section.step.off { opacity: .45; pointer-events: none; }
+section.step h2 { font-size: 18px; margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+.num {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-text);
+  font-size: 15px; font-weight: bold;
+}
+.hint { color: var(--text2); margin: 0 0 10px; }
+.small { font-size: 13px; color: var(--muted); }
+button {
+  font: inherit; cursor: pointer; border-radius: 6px; padding: 6px 14px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text);
+}
+button.main { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: bold; padding: 8px 22px; }
+button:disabled { opacity: .5; cursor: default; }
+select {
+  font: inherit; color: var(--text); background: var(--input);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%;
+}
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 0; }
+.drop {
+  border: 2px dashed var(--line); border-radius: 10px; background: var(--drop);
+  padding: 22px 16px; text-align: center; color: var(--text2);
+}
+.drop.over { border-color: var(--accent); }
+.drop .row { justify-content: center; }
+progress { width: 100%; height: 14px; margin: 10px 0 0; }
+.status { margin: 10px 0 0; }
+.status b { font-size: 17px; }
+.warn { color: var(--bad); }
+.ok { color: var(--good); }
+details { margin: 8px 0 0; }
+details summary { cursor: pointer; color: var(--text2); }
+details ul { margin: 6px 0 0; padding-left: 20px; font-size: 13px; color: var(--text2); max-height: 220px; overflow: auto; }
+.tablewrap { overflow-x: auto; margin: 12px 0 0; }
+table.res { border-collapse: collapse; min-width: 100%; font-size: 14px; }
+table.res th, table.res td { border: 1px solid var(--line); padding: 4px 8px; white-space: nowrap; }
+table.res th { background: var(--bg); font-weight: normal; color: var(--text2); }
+table.res td.n { text-align: right; font-variant-numeric: tabular-nums; }
+table.res td.blank { white-space: normal; min-width: 160px; }
+footer { color: var(--muted); font-size: 12px; margin: 24px 0 0; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>10分雨量まとめツール</h1>
+  <p class="example"><b>たとえば：</b>月ごとの雨量の Excel（1999年1月〜2026年12月の 336 個）を入れて地点をえらぶと、1つの Excel に「1999」〜「2026」のシートができます。どのシートも A 列が10分おきの日時、B 列がその地点の雨量です。</p>
+
+  <!-- 1 ファイルを入れる -->
+  <section class="step" id="step1">
+    <h2><span class="num">1</span>月ごとの Excel を入れる</h2>
+    <p class="hint">フォルダごとドラッグするか、「フォルダをえらぶ」を押してください。ファイルはこのパソコンの中で読むだけで、どこにも送りません。</p>
+    <div class="drop" id="drop">
+      ここにフォルダかファイルをドラッグ
+      <div class="row">
+        <button type="button" id="pickDir">フォルダをえらぶ</button>
+        <button type="button" id="pickFiles">ファイルをえらぶ</button>
+      </div>
+    </div>
+    <input type="file" id="dirInput" webkitdirectory multiple hidden>
+    <input type="file" id="fileInput" multiple accept=".xls,.xlsx,.xlsm,.xlsb" hidden>
+    <progress id="readBar" hidden></progress>
+    <div class="status" id="readStatus"></div>
+  </section>
+
+  <!-- 2 地点をえらぶ -->
+  <section class="step off" id="step2">
+    <h2><span class="num">2</span>地点をえらぶ</h2>
+    <p class="hint">ファイルの中にあった地点です。カッコの中は、データがある期間です。</p>
+    <select id="station"></select>
+  </section>
+
+  <!-- 3 Excel を作る -->
+  <section class="step off" id="step3">
+    <h2><span class="num">3</span>Excel を作る</h2>
+    <p class="hint">年ごとのシートが入った Excel を 1 つ作って保存します。28 年分で数十秒かかります。</p>
+    <button type="button" class="main" id="make">Excel を作る</button>
+    <progress id="makeBar" hidden></progress>
+    <div class="status" id="makeStatus"></div>
+    <div class="tablewrap" id="resultWrap"></div>
+  </section>
+
+  <footer>
+    <span>Excel の読み込み：SheetJS　保存：JSZip</span>
+    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.0.0</span>
+  </footer>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const DAY_MS = 86400000;
+const EXCEL_1970 = 25569;               // 1970/1/1 の Excel の日付番号
+const PER_DAY = 144;                    // 1 日の 10 分の数
+const MAX_COLS = 300;
+const EXCEL_EXT = /\.(xlsx|xlsm|xls|xlsb)$/i;
+
+// ---------- 日付 ----------
+// tick = Excel の日付番号 × 144（10 分を 1 とした通し番号）
+function dayNum(y, m, d) { return Date.UTC(y, m - 1, d) / DAY_MS + EXCEL_1970; }
+function ymd(day) {
+  const t = new Date((day - EXCEL_1970) * DAY_MS);
+  return [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()];
+}
+function tickText(t, end) {
+  // end のとき 0:00 は「前の日の 24:00」と書く
+  let day = Math.floor(t / PER_DAY), min = (t - day * PER_DAY) * 10;
+  if (end && min === 0) { day -= 1; min = 1440; }
+  const [y, m, d] = ymd(day);
+  return `${y}/${m}/${d} ${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`;
+}
+function ymText(t) { const [y, m] = ymd(Math.floor(t / PER_DAY)); return `${y}年${m}月`; }
+
+const ERA = { 明治: 1867, 大正: 1911, 昭和: 1925, 平成: 1988, 令和: 2018, M: 1867, T: 1911, S: 1925, H: 1988, R: 2018 };
+const RE_D = '(?:(\\d{4})|(明治|大正|昭和|平成|令和|[MTSHR])\\s*(元|\\d{1,2}))\\s*[/\\-.年]\\s*(\\d{1,2})\\s*[/\\-.月]\\s*(\\d{1,2})\\s*日?(?:\\s*\\([^)]{1,3}\\))?';
+const RE_T = '(\\d{1,2})\\s*[:時]\\s*(\\d{1,2})\\s*分?(?:\\s*:\\s*\\d{1,2}(?:\\.\\d+)?)?';
+const reDT = new RegExp('^' + RE_D + '\\s*T?\\s*' + RE_T + '$');
+const reD = new RegExp('^' + RE_D + '$');
+const reT = new RegExp('^' + RE_T + '$');
+const reNum = /^[-+]?(\d+\.?\d*|\.\d+)$/;
+const reMissing = /^[-‐‑–—―ー−ｰ─━=＝*＊×xX#・]+$|欠|未|閉局|休止|故障|点検|不明/;
+const reYM = /(\d{4}|元|\d{1,2})\s*年|\d{4}\s*[\/\-.]\s*\d{1,2}|\d{1,2}\s*月(\s*分)?$|^[RHS]\d{1,2}[.\/]/;
+
+function dayFromMatch(m) {
+  const y = m[1] ? +m[1] : ERA[m[2]] + (m[3] === '元' ? 1 : +m[3]);
+  const mo = +m[4], d = +m[5];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return dayNum(y, mo, d);
+}
+
+// ---------- セルの中身を見分ける ----------
+const EMPTY = { k: 'empty' };
+const fmtCache = new Map();
+function fmtKind(z) {
+  if (!z || z === 'General') return 'none';
+  let k = fmtCache.get(z);
+  if (k) return k;
+  if (!XLSX.SSF.is_date(z)) k = 'none';
+  else {
+    const f = z.replace(/"[^"]*"/g, '').replace(/\\./g, '')
+      .replace(/\[(\$|DBNum|Red|Black|Blue|Green|Cyan|Magenta|White|Yellow|Color)[^\]]*\]/gi, '');
+    const hasT = /[hs]/i.test(f);
+    const hasD = /[ydeg]/i.test(f) || (/m/i.test(f) && !hasT);
+    k = hasD && hasT ? 'dt' : hasT ? 'time' : 'date';
+  }
+  fmtCache.set(z, k);
+  return k;
+}
+function fromSerial(v, fk) {
+  const all = Math.round(v * 1440);
+  if (fk === 'time' && v < 2) return { k: 'time', min: all, is24: all === 1440 };
+  const day = Math.floor(all / 1440), min = all - day * 1440;
+  if (day < 2) return { k: 'time', min: all, is24: all === 1440 };
+  if (fk === 'date' && min === 0) return { k: 'date', day };
+  return { k: 'dt', day, min };
+}
+function fromText(raw) {
+  const s = raw.normalize('NFKC').trim();
+  if (s === '') return EMPTY;
+  if (reNum.test(s)) return { k: 'num', v: parseFloat(s) };
+  let m = reDT.exec(s);
+  if (m) {
+    const day = dayFromMatch(m), h = +m[6], mi = +m[7];
+    if (day != null && h <= 24 && mi < 60) return { k: 'dt', day, min: h * 60 + mi, is24: h === 24 };
+  }
+  m = reD.exec(s);
+  if (m) { const day = dayFromMatch(m); if (day != null) return { k: 'date', day }; }
+  m = reT.exec(s);
+  if (m) { const h = +m[1], mi = +m[2]; if (h <= 24 && mi < 60) return { k: 'time', min: h * 60 + mi, is24: h === 24 }; }
+  return { k: 'text', s: raw.trim(), miss: reMissing.test(s) };
+}
+function classify(cell) {
+  if (!cell) return EMPTY;
+  const v = cell.v;
+  if (v == null || v === '') return EMPTY;
+  if (cell.t === 'n') {
+    const fk = fmtKind(cell.z);
+    return fk === 'none' ? { k: 'num', v } : fromSerial(v, fk);
+  }
+  if (cell.t === 'd' && v instanceof Date) {
+    return fromSerial((v.getTime() - v.getTimezoneOffset() * 60000) / DAY_MS + EXCEL_1970, 'dt');
+  }
+  if (cell.t === 'e') return { k: 'text', s: cell.w || '#N/A', miss: true };
+  return fromText(String(v));
+}
+function cellText(cell) {
+  if (!cell || cell.v == null) return '';
+  return String(cell.w != null ? cell.w : cell.v).normalize('NFKC').replace(/\s+/g, ' ').trim();
+}
+
+// ---------- シートを読む ----------
+function sheetReader(ws) {
+  const range = XLSX.utils.decode_range(ws['!ref']);
+  const dense = Array.isArray(ws) ? ws : ws['!data'];
+  const raw = dense
+    ? (r, c) => (dense[r] ? dense[r][c] : undefined)
+    : (r, c) => ws[XLSX.utils.encode_cell({ r, c })];
+  // 結合セルは左上の中身をみんなに見せる
+  const merged = new Map();
+  for (const g of ws['!merges'] || []) {
+    for (let r = g.s.r; r <= g.e.r; r++) for (let c = g.s.c; c <= g.e.c; c++) {
+      if (r !== g.s.r || c !== g.s.c) merged.set(r * 100000 + c, [g.s.r, g.s.c]);
+    }
+  }
+  const get = (r, c) => { const p = merged.get(r * 100000 + c); return p ? raw(p[0], p[1]) : raw(r, c); };
+  return { range, get };
+}
+
+function analyzeSheet(ws) {
+  if (!ws || !ws['!ref']) return null;
+  const { range, get } = sheetReader(ws);
+  const R0 = range.s.r, C0 = range.s.c;
+  const nR = range.e.r - R0 + 1, nC = Math.min(range.e.c - C0 + 1, MAX_COLS);
+  if (nR < 24) return null;
+  const grid = new Array(nR);
+  for (let i = 0; i < nR; i++) {
+    const row = new Array(nC);
+    for (let j = 0; j < nC; j++) row[j] = classify(get(R0 + i, C0 + j));
+    grid[i] = row;
+  }
+
+  // 日時の列（左から 8 列まで）
+  const kinds = [];
+  for (let j = 0; j < Math.min(nC, 8); j++) {
+    const c = { dt: 0, date: 0, time: 0, all: 0 };
+    for (let i = 0; i < nR; i++) {
+      const k = grid[i][j].k;
+      if (k === 'empty') continue;
+      c.all++;
+      if (k in c) c[k]++;
+    }
+    kinds.push(c);
+  }
+  const pick = (k, least) => kinds.findIndex(c => c[k] >= least && c[k] >= c.all * 0.8);
+  let dtCol = pick('dt', 24), dateCol = -1, timeCol = -1;
+  if (dtCol < 0) {
+    dateCol = pick('date', 1);
+    timeCol = pick('time', 24);
+    if (dateCol < 0 || timeCol < 0) return { error: '日時の列が見つかりません' };
+  }
+
+  // データの行（日時がわかる行）
+  const rows = [], ticks = [];
+  let lastDay = null, saw24 = false, odd = 0;
+  for (let i = 0; i < nR; i++) {
+    const row = grid[i];
+    let min = null;
+    if (dtCol >= 0) {
+      const c = row[dtCol];
+      if (c.k === 'dt') { min = c.day * 1440 + c.min; if (c.is24) saw24 = true; }
+    } else {
+      const d = row[dateCol];
+      if (d.k === 'date' || d.k === 'dt') lastDay = d.day;
+      const t = row[timeCol];
+      if (t.k === 'time' && lastDay != null) { min = lastDay * 1440 + t.min; if (t.is24) saw24 = true; }
+    }
+    if (min == null) continue;
+    if (min % 10) { odd++; continue; }
+    rows.push(i);
+    ticks.push(min / 10);
+  }
+  if (rows.length < 24) return { error: 'データの行が見つかりません' };
+
+  // 雨量の列（数字か「---」などがならぶ列）
+  const skip = new Set([dtCol, dateCol, timeCol]);
+  const valueCols = [];
+  for (let j = 0; j < nC; j++) {
+    if (skip.has(j)) continue;
+    let good = 0, other = 0;
+    for (const i of rows) {
+      const c = grid[i][j];
+      if (c.k === 'num' || (c.k === 'text' && c.miss)) good++;
+      else if (c.k !== 'empty') other++;
+    }
+    if (good >= rows.length * 0.3 && good >= other) valueCols.push(j);
+  }
+  if (!valueCols.length) return { error: '雨量の列が見つかりません' };
+
+  // 地点の名前：最初のデータ行の上（6 行まで）の文字
+  const first = rows[0];
+  const parts = valueCols.map(() => []);
+  for (let i = Math.max(0, first - 6); i < first; i++) {
+    const texts = valueCols.map(j => cellText(get(R0 + i, C0 + j)));
+    const filled = texts.filter(t => t);
+    if (valueCols.length > 1 && filled.length === valueCols.length && filled.every(t => t === filled[0])) continue; // 表題
+    texts.forEach((t, n) => { if (t && !reYM.test(t) && !parts[n].includes(t)) parts[n].push(t); });
+  }
+
+  const n = rows.length;
+  const tk = Int32Array.from(ticks);
+  let lo = Infinity, hi = -Infinity;
+  for (const t of tk) { if (t < lo) lo = t; if (t > hi) hi = t; }
+  const cols = valueCols.map((j, x) => {
+    const vals = new Float32Array(n), texts = new Map();
+    for (let r = 0; r < n; r++) {
+      const c = grid[rows[r]][j];
+      if (c.k === 'num') vals[r] = c.v;
+      else {
+        vals[r] = NaN;
+        if (c.k === 'text') texts.set(r, c.s);
+        else if (c.k !== 'empty') texts.set(r, cellText(get(R0 + rows[r], C0 + j)));
+      }
+    }
+    const label = parts[x].join(' ') || XLSX.utils.encode_col(C0 + j) + '列';
+    return { label, vals, texts };
+  });
+  return { ticks: tk, cols, lo, hi, saw24, odd };
+}
+
+function keyOf(label) { return label.normalize('NFKC').replace(/\s+/g, ''); }
+
+async function readWorkbook(file) {
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array', cellNF: true, dense: true, cellFormula: false, cellHTML: false });
+  const blocks = [], errors = [];
+  for (const name of wb.SheetNames) {
+    const b = analyzeSheet(wb.Sheets[name]);
+    if (!b) continue;
+    if (b.error) errors.push(`${name}：${b.error}`);
+    else { b.sheet = name; blocks.push(b); }
+  }
+  if (blocks.length > 1) {
+    // データのシートがいくつもあるときは、シート名も地点の名前に入れる
+    for (const b of blocks) {
+      const pre = reYM.test(b.sheet) ? '' : b.sheet.trim();
+      if (pre) for (const c of b.cols) c.label = `${pre} ${c.label}`;
+    }
+  }
+  for (const b of blocks) for (const c of b.cols) c.key = keyOf(c.label);
+  return { blocks, errors };
+}
+
+// ---------- 1. ファイルを入れる ----------
+const state = { seen: new Set(), files: [], failed: [], blocks: [], stations: new Map(), busy: false };
+
+function resetAll() {
+  state.seen.clear(); state.files = []; state.failed = []; state.blocks = []; state.stations.clear();
+  $('readStatus').innerHTML = ''; $('makeStatus').innerHTML = ''; $('resultWrap').innerHTML = '';
+  $('station').innerHTML = '';
+  $('step2').classList.add('off'); $('step3').classList.add('off');
+}
+
+function natCmp(a, b) { return a.localeCompare(b, 'ja', { numeric: true }); }
+
+async function addFiles(list) {
+  if (state.busy) return;
+  const files = list.filter(f => EXCEL_EXT.test(f.name) && !f.name.startsWith('~$'))
+    .filter(f => { const k = `${f.webkitRelativePath || f.name}|${f.size}|${f.lastModified}`; if (state.seen.has(k)) return false; state.seen.add(k); return true; })
+    .sort((a, b) => natCmp(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
+  if (!files.length) {
+    $('readStatus').innerHTML = state.files.length ? $('readStatus').innerHTML : '<span class="warn">Excel のファイル（.xlsx・.xls）が見つかりませんでした。</span>';
+    return;
+  }
+  state.busy = true;
+  const bar = $('readBar');
+  bar.hidden = false; bar.max = files.length; bar.value = 0;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    $('readStatus').textContent = `読んでいます　${i + 1} / ${files.length}　${f.name}`;
+    try {
+      const { blocks, errors } = await readWorkbook(f);
+      if (blocks.length) {
+        state.files.push(f.name);
+        for (const b of blocks) { b.file = f.name; state.blocks.push(b); registerBlock(b); }
+      } else state.failed.push(`${f.name}（${errors[0] || 'データが見つかりません'}）`);
+    } catch (e) {
+      state.failed.push(`${f.name}（開けませんでした：${e.message || e}）`);
+    }
+    bar.value = i + 1;
+    if (i % 2 === 1) await new Promise(r => setTimeout(r));
+  }
+  bar.hidden = true;
+  state.busy = false;
+  showReadStatus();
+  fillStations();
+}
+
+function registerBlock(b) {
+  for (const c of b.cols) {
+    let s = state.stations.get(c.key);
+    if (!s) { s = { key: c.key, label: c.label, files: new Set(), lo: Infinity, hi: -Infinity, order: state.stations.size }; state.stations.set(c.key, s); }
+    s.files.add(b.file);
+    s.lo = Math.min(s.lo, b.lo); s.hi = Math.max(s.hi, b.hi);
+  }
+}
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function showReadStatus() {
+  let lo = Infinity, hi = -Infinity;
+  for (const b of state.blocks) { lo = Math.min(lo, b.lo); hi = Math.max(hi, b.hi); }
+  let h = '';
+  if (state.files.length) {
+    h += `<b class="ok">読めたファイル ${state.files.length} 個</b>（${ymText(lo)}〜${ymText(hi - 1)}）`;
+  }
+  if (state.failed.length) {
+    h += `<details${state.files.length ? '' : ' open'}><summary class="warn">読めなかったファイル ${state.failed.length} 個</summary><ul>${state.failed.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
+  }
+  $('readStatus').innerHTML = h;
+}
+
+function fillStations() {
+  const list = [...state.stations.values()].sort((a, b) => a.order - b.order);
+  const sel = $('station');
+  const keep = sel.value;
+  sel.innerHTML = list.map(s => `<option value="${esc(s.key)}">${esc(s.label)}（${ymText(s.lo)}〜${ymText(s.hi - 1)}・${s.files.size} ファイル）</option>`).join('');
+  if (list.some(s => s.key === keep)) sel.value = keep;
+  const on = list.length > 0;
+  $('step2').classList.toggle('off', !on);
+  $('step3').classList.toggle('off', !on);
+}
+
+// ---------- 3. まとめる ----------
+function round7(v) { return parseFloat(v.toPrecision(7)); }
+
+function buildSeries(key) {
+  let lo = Infinity, hi = -Infinity, end = 0, start = 0;
+  const parts = [];
+  for (const b of state.blocks) {
+    // 「0:10〜24:00」（その時刻までの 10 分）か「0:00〜23:50」かを、ファイルの最初の時刻で見る
+    if (b.saw24 || b.lo % PER_DAY === 1) end++;
+    else if (b.lo % PER_DAY === 0) start++;
+    for (const c of b.cols) if (c.key === key) {
+      parts.push([b, c]);
+      lo = Math.min(lo, b.lo); hi = Math.max(hi, b.hi);
+    }
+  }
+  const len = hi - lo + 1;
+  const vals = new Float64Array(len).fill(NaN);
+  const texts = new Map();
+  let conflicts = 0;
+  for (const [b, c] of parts) {
+    const t = b.ticks;
+    for (let x = 0; x < t.length; x++) {
+      const i = t[x] - lo, v = c.vals[x];
+      if (v === v) {
+        const vv = round7(v), cur = vals[i];
+        if (cur !== cur) { vals[i] = vv; texts.delete(i); }
+        else if (cur !== vv) conflicts++;
+      } else if (vals[i] !== vals[i] && !texts.has(i)) {
+        const s = c.texts.get(x);
+        if (s !== undefined) texts.set(i, s);
+      }
+    }
+  }
+  return { lo, hi, vals, texts, conflicts, end: end >= start };
+}
+
+function yearRanges(sr) {
+  const off = sr.end ? 1 : 0;
+  const yearOf = t => ymd(Math.floor((t - off) / PER_DAY))[0];
+  const out = [];
+  for (let y = yearOf(sr.lo); y <= yearOf(sr.hi); y++) {
+    const s = Math.max(sr.lo, dayNum(y, 1, 1) * PER_DAY + off);
+    const e = Math.min(sr.hi, dayNum(y + 1, 1, 1) * PER_DAY - 1 + off);
+    if (s <= e) out.push({ y, s, e });
+  }
+  return out;
+}
+
+function yearStats(sr, yr) {
+  const off = sr.end ? 1 : 0;
+  let nums = 0, sum = 0, miss = 0, blank = 0;
+  for (let t = yr.s; t <= yr.e; t++) {
+    const i = t - sr.lo, v = sr.vals[i];
+    if (v === v) { nums++; sum += v; } else if (sr.texts.has(i)) miss++; else blank++;
+  }
+  const blankMonths = [];
+  for (let m = 1; m <= 12; m++) {
+    const ms = Math.max(yr.s, dayNum(yr.y, m, 1) * PER_DAY + off);
+    const me = Math.min(yr.e, (m === 12 ? dayNum(yr.y + 1, 1, 1) : dayNum(yr.y, m + 1, 1)) * PER_DAY - 1 + off);
+    if (ms > me) continue;
+    let any = false;
+    for (let t = ms; t <= me && !any; t++) { const i = t - sr.lo; if (sr.vals[i] === sr.vals[i] || sr.texts.has(i)) any = true; }
+    if (!any) blankMonths.push(m);
+  }
+  return { rows: yr.e - yr.s + 1, nums, sum, miss, blank, blankMonths };
+}
+
+// ---------- Excel を書く ----------
+function xmlEsc(s) {
+  return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+}
+function strCell(s, style) {
+  return `<c t="inlineStr"${style ? ` s="${style}"` : ''}><is><t xml:space="preserve">${xmlEsc(s)}</t></is></c>`;
+}
+function sheetXml(sr, yr, label) {
+  const out = [];
+  out.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">');
+  out.push('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+  out.push('<sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="18.5" customWidth="1"/><col min="2" max="2" width="16" customWidth="1"/></cols><sheetData>');
+  out.push(`<row r="1">${strCell('日時', 2)}${strCell(label, 2)}</row>`);
+  let r = 2;
+  for (let t = yr.s; t <= yr.e; t++, r++) {
+    const i = t - sr.lo, v = sr.vals[i];
+    let b = '';
+    if (v === v) b = `<c><v>${v}</v></c>`;
+    else { const s = sr.texts.get(i); if (s !== undefined) b = strCell(s); }
+    out.push(`<row r="${r}"><c s="1"><v>${t / PER_DAY}</v></c>${b}</row>`);
+  }
+  out.push('</sheetData></worksheet>');
+  return out.join('');
+}
+
+async function writeXlsx(sheets, onProgress) {
+  const zip = new JSZip();
+  const enc = new TextEncoder();
+  const n = sheets.length;
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+    + sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '</Types>');
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  zip.file('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>'
+    + sheets.map((s, i) => `<sheet name="${xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets></workbook>');
+  zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')
+    + `<Relationship Id="rId${n + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
+  zip.file('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy/mm/dd hh:mm"/></numFmts><fonts count="2"><font><sz val="11"/><name val="游ゴシック"/><family val="3"/><charset val="128"/></font><font><b/><sz val="11"/><name val="游ゴシック"/><family val="3"/><charset val="128"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="標準" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+  for (let i = 0; i < n; i++) {
+    onProgress(`シートを作っています　${sheets[i].name}（${i + 1} / ${n}）`, i / n * 0.4);
+    zip.file(`xl/worksheets/sheet${i + 1}.xml`, enc.encode(sheets[i].make()));
+    await new Promise(r => setTimeout(r));
+  }
+  return zip.generateAsync(
+    { type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 }, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    m => onProgress('Excel にまとめています', 0.4 + m.percent / 100 * 0.6));
+}
+
+function fileSafe(s) { return s.replace(/[\\/:*?"<>|\s]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || '地点'; }
+function fmtSize(b) { return b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`; }
+function fmtMm(v) { return v.toLocaleString('ja-JP', { maximumFractionDigits: 1, minimumFractionDigits: 1 }); }
+
+let lastUrl = null;
+async function make() {
+  const st = state.stations.get($('station').value);
+  if (!st || state.busy) return;
+  state.busy = true;
+  $('make').disabled = true;
+  const bar = $('makeBar');
+  bar.hidden = false; bar.max = 1; bar.value = 0;
+  $('resultWrap').innerHTML = '';
+  const say = (t, p) => { $('makeStatus').textContent = t; if (p != null) bar.value = p; };
+  try {
+    say('データをならべています', 0);
+    await new Promise(r => setTimeout(r));
+    const sr = buildSeries(st.key);
+    const years = yearRanges(sr);
+    const sheets = years.map(yr => ({ name: String(yr.y), make: () => sheetXml(sr, yr, st.label) }));
+    const blob = await writeXlsx(sheets, say);
+    const name = `10分雨量_${fileSafe(st.label)}_${years[0].y}-${years[years.length - 1].y}.xlsx`;
+    if (lastUrl) URL.revokeObjectURL(lastUrl);
+    lastUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = lastUrl; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    bar.hidden = true;
+    $('makeStatus').innerHTML = `<b class="ok">できました</b>　${esc(name)}（${fmtSize(blob.size)}）<br>`
+      + `<span class="small">保存されないときは <a href="${lastUrl}" download="${esc(name)}">ここを押す</a>。`
+      + (sr.end ? '日時は「その時刻までの 10 分間」の雨量です。24:00 は Excel では次の日の 0:00 と出ます。' : '日時は「その時刻からの 10 分間」の雨量です。')
+      + '</span>'
+      + (sr.conflicts ? `<br><span class="warn">同じ日時に別の値が入っていたところが ${sr.conflicts} か所ありました（先に読んだファイルの値を使っています）。</span>` : '');
+    showResult(sr, years);
+  } catch (e) {
+    bar.hidden = true;
+    $('makeStatus').innerHTML = `<span class="warn">うまく作れませんでした：${esc(e.message || e)}</span>`;
+  }
+  $('make').disabled = false;
+  state.busy = false;
+}
+
+function showResult(sr, years) {
+  const rows = years.map(yr => {
+    const s = yearStats(sr, yr);
+    const bm = s.blankMonths.length === 12 ? '1年ずっと' : s.blankMonths.map(m => `${m}月`).join('・');
+    return `<tr><td>${yr.y}</td><td>${tickText(yr.s, sr.end)}</td><td>${tickText(yr.e, sr.end)}</td>`
+      + `<td class="n">${s.rows.toLocaleString()}</td><td class="n">${fmtMm(s.sum)}</td>`
+      + `<td class="n">${s.miss ? s.miss.toLocaleString() : ''}</td><td class="n">${s.blank ? s.blank.toLocaleString() : ''}</td>`
+      + `<td class="blank${bm ? ' warn' : ''}">${bm}</td></tr>`;
+  });
+  $('resultWrap').innerHTML = '<table class="res"><thead><tr><th>シート</th><th>はじめ</th><th>おわり</th><th>行の数</th><th>雨量の合計 mm</th><th>欠測（--- など）</th><th>空欄</th><th>データがない月</th></tr></thead><tbody>'
+    + rows.join('') + '</tbody></table>';
+}
+
+// ---------- 画面の操作 ----------
+$('pickDir').onclick = () => $('dirInput').click();
+$('pickFiles').onclick = () => $('fileInput').click();
+$('dirInput').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+$('fileInput').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+$('make').onclick = make;
+$('resetLink').onclick = e => { e.preventDefault(); if (!state.busy) resetAll(); };
+
+const drop = $('drop');
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', async e => {
+  e.preventDefault();
+  drop.classList.remove('over');
+  const entries = [...e.dataTransfer.items].map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  const files = entries.length ? await collect(entries) : [...e.dataTransfer.files];
+  addFiles(files);
+});
+// ページのどこに落としても、ブラウザがファイルを開いてしまわないように
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => e.preventDefault());
+
+async function collect(entries) {
+  const out = [];
+  async function walk(en) {
+    if (en.isFile) out.push(await new Promise((ok, ng) => en.file(ok, ng)));
+    else if (en.isDirectory) {
+      const reader = en.createReader();
+      for (;;) {
+        const batch = await new Promise((ok, ng) => reader.readEntries(ok, ng));
+        if (!batch.length) break;
+        for (const c of batch) await walk(c);
+      }
+    }
+  }
+  for (const en of entries) await walk(en);
+  return out;
+}
+
+</script>
+</body>
+</html>
