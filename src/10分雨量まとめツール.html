@@ -147,7 +147,7 @@ footer a { color: var(--muted); }
 
   <footer>
     <span>Excel の読み込み：SheetJS　保存：JSZip</span>
-    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.3.0</span>
+    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.4.0</span>
   </footer>
 </main>
 
@@ -646,13 +646,18 @@ function sheetXml(sr, yr, label) {
   out.push('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
   out.push('<sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="18.5" customWidth="1"/><col min="2" max="2" width="16" customWidth="1"/></cols><sheetData>');
   out.push(`<row r="1">${strCell('日時', 2)}${strCell(label, 2)}</row>`);
-  let r = 2;
+  // 日時は文字で書く（Excel の日時だと 24:00 が次の日の 0:00 になって、年の変わり目がまぎらわしいので）
+  const p2 = n => (n < 10 ? '0' : '') + n;
+  let r = 2, dayNo = null, dayStr = '';
   for (let t = yr.s; t <= yr.e; t++, r++) {
     const i = t - sr.lo, v = sr.vals[i];
+    let day = Math.floor(t / PER_DAY), min = (t - day * PER_DAY) * 10;
+    if (sr.end && min === 0) { day -= 1; min = 1440; }
+    if (day !== dayNo) { const [y, m, d] = ymd(day); dayNo = day; dayStr = `${y}/${p2(m)}/${p2(d)} `; }
     let b = '';
     if (v === v) b = `<c><v>${v}</v></c>`;
     else { const s = sr.texts.get(i); if (s !== undefined) b = strCell(s); }
-    out.push(`<row r="${r}"><c s="1"><v>${t / PER_DAY}</v></c>${b}</row>`);
+    out.push(`<row r="${r}"><c t="inlineStr"><is><t>${dayStr}${p2(Math.floor(min / 60))}:${p2(min % 60)}</t></is></c>${b}</row>`);
   }
   out.push('</sheetData></worksheet>');
   return out.join('');
@@ -742,7 +747,7 @@ async function make() {
     bar.hidden = true;
     $('makeStatus').innerHTML = `<b class="ok">できました</b>　${esc(name)}（${fmtSize(blob.size)}）<br>` + note
       + `<span class="small">保存されないときは <a href="${lastUrl}" download="${esc(name)}">ここを押す</a>。`
-      + (sr.end ? '日時は「その時刻までの 10 分間」の雨量です。24:00 は Excel では次の日の 0:00 と出ます。' : '日時は「その時刻からの 10 分間」の雨量です。')
+      + (sr.end ? '日時は「その時刻までの 10 分間」の雨量です（1 日は 0:10〜24:00、1 年は 1/1 0:10〜12/31 24:00）。' : '日時は「その時刻からの 10 分間」の雨量です。')
       + '</span>'
       + (sr.conflicts ? `<br><span class="warn">同じ日時に別の値が入っていたところが ${sr.conflicts} か所ありました（先に読んだファイルの値を使っています）。</span>` : '');
     showResult(sr, years);
