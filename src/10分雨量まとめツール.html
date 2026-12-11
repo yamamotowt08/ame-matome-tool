@@ -107,7 +107,7 @@ footer a { color: var(--muted); }
   <!-- 1 ファイルを入れる -->
   <section class="step" id="step1">
     <h2><span class="num">1</span>月ごとのファイル（CSV・Excel）を入れる</h2>
-    <p class="hint">「ファイルをえらぶ」を押して、<b>Ctrl ＋ A</b> で全部えらぶか、<b>Ctrl を押しながらクリック</b>で何個でもえらべます。何回かに分けて入れても大丈夫です。ファイルはこのパソコンの中で読むだけで、どこにも送りません。</p>
+    <p class="hint">「ファイルをえらぶ」を押して、<b>Ctrl ＋ A</b> で全部えらぶか、<b>Ctrl を押しながらクリック</b>で何個でもえらべます。<b>1 年分（12 個）ずつでも、全部まとめてでも</b>作れます。Excel を作ったあとに入れたファイルは、次の分として新しく読みます。ファイルはこのパソコンの中で読むだけで、どこにも送りません。</p>
     <div class="drop" id="drop">
       ここにファイルかフォルダをドラッグ
       <div class="row">
@@ -140,7 +140,7 @@ footer a { color: var(--muted); }
 
   <footer>
     <span>Excel の読み込み：SheetJS　保存：JSZip</span>
-    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.1.0</span>
+    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.2.0</span>
   </footer>
 </main>
 
@@ -431,10 +431,10 @@ async function readWorkbook(file) {
 }
 
 // ---------- 1. ファイルを入れる ----------
-const state = { seen: new Set(), files: [], failed: [], blocks: [], stations: new Map(), busy: false };
+const state = { seen: new Set(), files: [], failed: [], blocks: [], stations: new Map(), busy: false, made: false, lastKey: '' };
 
 function resetAll() {
-  state.seen.clear(); state.files = []; state.failed = []; state.blocks = []; state.stations.clear();
+  state.seen.clear(); state.files = []; state.failed = []; state.blocks = []; state.stations.clear(); state.made = false;
   $('readStatus').innerHTML = ''; $('makeStatus').innerHTML = ''; $('resultWrap').innerHTML = '';
   $('station').innerHTML = '';
   $('step2').classList.add('off'); $('step3').classList.add('off');
@@ -444,7 +444,10 @@ function natCmp(a, b) { return a.localeCompare(b, 'ja', { numeric: true }); }
 
 async function addFiles(list) {
   if (state.busy) return;
-  const files = list.filter(f => DATA_EXT.test(f.name) && !f.name.startsWith('~$'))
+  let files = list.filter(f => DATA_EXT.test(f.name) && !f.name.startsWith('~$'));
+  // Excel を作ったあとに入れたファイルは、次の分（たとえば次の 1 年分）として初めから読む
+  if (files.length && state.made) resetAll();
+  files = files
     // 同じファイルを 2 回入れても 1 回分だけ読む
     .filter(f => { const k = `${f.name}|${f.size}|${f.lastModified}`; if (state.seen.has(k)) return false; state.seen.add(k); return true; })
     .sort((a, b) => natCmp(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
@@ -503,7 +506,7 @@ function showReadStatus() {
 function fillStations() {
   const list = [...state.stations.values()].sort((a, b) => a.order - b.order);
   const sel = $('station');
-  const keep = sel.value;
+  const keep = sel.value || state.lastKey;   // 前にえらんだ地点をそのまま使う
   sel.innerHTML = list.map(s => `<option value="${esc(s.key)}">${esc(s.label)}（${ymText(s.lo)}〜${ymText(s.hi - 1)}・${s.files.size} ファイル）</option>`).join('');
   if (list.some(s => s.key === keep)) sel.value = keep;
   const on = list.length > 0;
@@ -647,7 +650,8 @@ async function make() {
     const years = yearRanges(sr);
     const sheets = years.map(yr => ({ name: String(yr.y), make: () => sheetXml(sr, yr, st.label) }));
     const blob = await writeXlsx(sheets, say);
-    const name = `10分雨量_${fileSafe(st.label)}_${years[0].y}-${years[years.length - 1].y}.xlsx`;
+    const y0 = years[0].y, y1 = years[years.length - 1].y;
+    const name = `10分雨量_${fileSafe(st.label)}_${y0 === y1 ? y0 : `${y0}-${y1}`}.xlsx`;
     if (lastUrl) URL.revokeObjectURL(lastUrl);
     lastUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -660,6 +664,8 @@ async function make() {
       + '</span>'
       + (sr.conflicts ? `<br><span class="warn">同じ日時に別の値が入っていたところが ${sr.conflicts} か所ありました（先に読んだファイルの値を使っています）。</span>` : '');
     showResult(sr, years);
+    state.made = true;
+    state.lastKey = st.key;
   } catch (e) {
     bar.hidden = true;
     $('makeStatus').innerHTML = `<span class="warn">うまく作れませんでした：${esc(e.message || e)}</span>`;
