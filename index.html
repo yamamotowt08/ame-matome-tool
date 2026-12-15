@@ -113,6 +113,14 @@ select {
   font: inherit; color: var(--text); background: var(--input);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%;
 }
+input[type=text] {
+  font: inherit; color: var(--text); background: var(--input);
+  border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; width: 100%; max-width: 420px; font-size: 16px;
+}
+.found { margin: 10px 0 0; }
+.found ul { margin: 6px 0 0; padding-left: 20px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+.chips button { padding: 2px 10px; font-size: 13px; }
 .modes { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; }
 .modes label { cursor: pointer; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 0; }
@@ -143,7 +151,7 @@ footer a { color: var(--muted); }
 <body>
 <main>
   <h1>10分雨量まとめツール</h1>
-  <p class="example"><b>たとえば：</b>月ごとの雨量のファイル（CSV か Excel。1999年1月〜2026年12月の 336 個）を入れて地点をえらぶと、年ごとの Excel ができます。年はファイルの名前ではなく、中に書いてある日付で分けます。どれも A 列が10分おきの日時、B 列がその地点の雨量です。</p>
+  <p class="example"><b>たとえば：</b>月ごとの雨量のファイル（CSV か Excel。1999年1月〜2026年12月の 336 個）を入れて、キーワード（地点の名前など）を打つと、見出しにそのキーワードがある列を全部のファイルから集めて、年ごとの Excel ができます。年はファイルの名前ではなく、中に書いてある日付で分けます。どれも A 列が10分おきの日時、B 列から右が見つかった列です。</p>
 
   <!-- 1 ファイルを入れる -->
   <section class="step" id="step1">
@@ -162,11 +170,12 @@ footer a { color: var(--muted); }
     <div class="status" id="readStatus"></div>
   </section>
 
-  <!-- 2 地点をえらぶ -->
+  <!-- 2 キーワードを入れる -->
   <section class="step off" id="step2">
-    <h2><span class="num">2</span>地点をえらぶ</h2>
-    <p class="hint">ファイルの中にあった地点です。カッコの中は、データがある期間です。</p>
-    <select id="station"></select>
+    <h2><span class="num">2</span>キーワードを入れる</h2>
+    <p class="hint">見出し（地点の名前など）にキーワードが入っている列を、全部のファイルから集めて、日時ごとに 1 つの表にまとめます。</p>
+    <input type="text" id="keyword" placeholder="たとえば 川口" autocomplete="off">
+    <div class="found" id="found"></div>
   </section>
 
   <!-- 3 Excel を作る -->
@@ -185,7 +194,7 @@ footer a { color: var(--muted); }
 
   <footer>
     <span>Excel の読み込み：SheetJS　保存：JSZip</span>
-    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.4.0</span>
+    <span><a href="#" id="resetLink">はじめからやり直す</a>　v1.5.0</span>
   </footer>
 </main>
 
@@ -414,13 +423,11 @@ function analyzeGrid({ range, get }) {
   }
   if (!valueCols.length) return { error: '雨量の列が見つかりません' };
 
-  // 地点の名前：最初のデータ行の上（6 行まで）の文字
+  // 列の見出し：最初のデータ行の上（6 行まで）の文字
   const first = rows[0];
   const parts = valueCols.map(() => []);
   for (let i = Math.max(0, first - 6); i < first; i++) {
     const texts = valueCols.map(j => cellText(get(R0 + i, C0 + j)));
-    const filled = texts.filter(t => t);
-    if (valueCols.length > 1 && filled.length === valueCols.length && filled.every(t => t === filled[0])) continue; // 表題
     texts.forEach((t, n) => { if (t && !reYM.test(t) && !parts[n].includes(t)) parts[n].push(t); });
   }
 
@@ -445,7 +452,11 @@ function analyzeGrid({ range, get }) {
   return { ticks: tk, cols, lo, hi, saw24, odd };
 }
 
-function keyOf(label) { return label.normalize('NFKC').replace(/\s+/g, ''); }
+// 同じ列かどうかは、見出しから空白と単位などのカッコ（(mm) など）をのぞいて見る
+function keyOf(label) {
+  const s = label.normalize('NFKC').replace(/\s+/g, '');
+  return s.replace(/[(\[][^)\]]*[)\]]/g, '') || s;
+}
 
 async function readWorkbook(file) {
   const buf = await file.arrayBuffer();
@@ -476,12 +487,12 @@ async function readWorkbook(file) {
 }
 
 // ---------- 1. ファイルを入れる ----------
-const state = { seen: new Set(), files: [], failed: [], blocks: [], stations: new Map(), busy: false, made: false, lastKey: '' };
+const state = { seen: new Set(), files: [], failed: [], blocks: [], stations: new Map(), busy: false, made: false };
 
 function resetAll() {
   state.seen.clear(); state.files = []; state.failed = []; state.blocks = []; state.stations.clear(); state.made = false;
   $('readStatus').innerHTML = ''; $('makeStatus').innerHTML = ''; $('resultWrap').innerHTML = '';
-  $('station').innerHTML = '';
+  $('found').innerHTML = '';   // キーワードは消さない（次の年もそのまま使う）
   $('step2').classList.add('off'); $('step3').classList.add('off');
 }
 
@@ -521,7 +532,7 @@ async function addFiles(list) {
   bar.hidden = true;
   state.busy = false;
   showReadStatus();
-  fillStations();
+  renderFound();
 }
 
 function registerBlock(b) {
@@ -589,22 +600,39 @@ function nameMismatches() {
   return out.sort(natCmp);
 }
 
-function updateModeRow() {
+function updateModeRow(list) {
   // 1 年分しかないときは、えらぶ必要がないので出さない
-  const st = state.stations.get($('station').value), end = endLabeled();
-  $('modeRow').hidden = !st || yearOfTick(st.lo, end) === yearOfTick(st.hi, end);
+  const end = endLabeled();
+  let lo = Infinity, hi = -Infinity;
+  for (const s of list) { lo = Math.min(lo, s.lo); hi = Math.max(hi, s.hi); }
+  $('modeRow').hidden = !list.length || yearOfTick(lo, end) === yearOfTick(hi, end);
 }
 
-function fillStations() {
-  const list = [...state.stations.values()].sort((a, b) => a.order - b.order);
-  const sel = $('station');
-  const keep = sel.value || state.lastKey;   // 前にえらんだ地点をそのまま使う
-  sel.innerHTML = list.map(s => `<option value="${esc(s.key)}">${esc(s.label)}（${ymText(s.lo)}〜${ymText(s.hi - 1)}・${s.files.size} ファイル）</option>`).join('');
-  if (list.some(s => s.key === keep)) sel.value = keep;
-  const on = list.length > 0;
-  $('step2').classList.toggle('off', !on);
-  $('step3').classList.toggle('off', !on);
-  updateModeRow();
+// ---------- 2. キーワードで列を見つける ----------
+const MAX_MATCH = 30;
+function matchKey(s) { return s.normalize('NFKC').replace(/\s+/g, '').toLowerCase(); }
+function allLabels() { return [...state.stations.values()].sort((a, b) => a.order - b.order); }
+function matches() {
+  const k = matchKey($('keyword').value);
+  return k ? allLabels().filter(s => matchKey(s.label).includes(k)) : [];
+}
+function chips(all) {
+  const show = all.slice(0, 80);
+  return `<div class="chips">${show.map(s => `<button type="button" data-k="${esc(s.label)}">${esc(s.label)}</button>`).join('')}${all.length > show.length ? `<span class="small">ほか ${all.length - show.length} 個</span>` : ''}</div>`;
+}
+function renderFound() {
+  const all = allLabels(), list = matches();
+  $('step2').classList.toggle('off', !all.length);
+  let h = '';
+  if (!all.length) h = '';
+  else if (!$('keyword').value.trim()) h = '<div class="small">ファイルの中にある見出し（押すとキーワードに入ります）</div>' + chips(all);
+  else if (!list.length) h = '<span class="warn">このキーワードが入った見出しは見つかりません。</span><div class="small">ファイルの中にある見出し（押すとキーワードに入ります）</div>' + chips(all);
+  else if (list.length > MAX_MATCH) h = `<span class="warn">見つかった列が ${list.length} 個と多すぎます。キーワードをもう少しくわしくしてください。</span>`;
+  else h = `<b class="ok">見つかった列 ${list.length} 個</b>（この順に B 列から右へならべます。カッコの中はデータがある期間）<ul>`
+    + list.map(s => `<li>${esc(s.label)}（${ymText(s.lo)}〜${ymText(s.hi - 1)}・${s.files.size} ファイル）</li>`).join('') + '</ul>';
+  $('found').innerHTML = h;
+  $('step3').classList.toggle('off', !(list.length && list.length <= MAX_MATCH));
+  updateModeRow(list);
 }
 
 // ---------- 3. まとめる ----------
@@ -652,11 +680,27 @@ function yearRanges(sr) {
   return out;
 }
 
+function buildGroup(list) {
+  const series = list.map(st => ({ label: st.label, ...buildSeries(st.key) }));
+  let lo = Infinity, hi = -Infinity, conflicts = 0;
+  for (const s of series) { lo = Math.min(lo, s.lo); hi = Math.max(hi, s.hi); conflicts += s.conflicts; }
+  return { series, lo, hi, conflicts, end: endLabeled() };
+}
+
+// どの列にもデータがない年は作らない
+function yearHasData(g, yr) {
+  for (const sr of g.series) {
+    const a = Math.max(yr.s - sr.lo, 0), z = Math.min(yr.e - sr.lo, sr.vals.length - 1);
+    for (let i = a; i <= z; i++) if (sr.vals[i] === sr.vals[i] || sr.texts.has(i)) return true;
+  }
+  return false;
+}
+
 function yearStats(sr, yr) {
-  const off = sr.end ? 1 : 0;
+  const off = sr.end ? 1 : 0, len = sr.vals.length;
   let nums = 0, sum = 0, miss = 0, blank = 0;
   for (let t = yr.s; t <= yr.e; t++) {
-    const i = t - sr.lo, v = sr.vals[i];
+    const i = t - sr.lo, v = i >= 0 && i < len ? sr.vals[i] : NaN;
     if (v === v) { nums++; sum += v; } else if (sr.texts.has(i)) miss++; else blank++;
   }
   const blankMonths = [];
@@ -665,7 +709,7 @@ function yearStats(sr, yr) {
     const me = Math.min(yr.e, (m === 12 ? dayNum(yr.y + 1, 1, 1) : dayNum(yr.y, m + 1, 1)) * PER_DAY - 1 + off);
     if (ms > me) continue;
     let any = false;
-    for (let t = ms; t <= me && !any; t++) { const i = t - sr.lo; if (sr.vals[i] === sr.vals[i] || sr.texts.has(i)) any = true; }
+    for (let t = ms; t <= me && !any; t++) { const i = t - sr.lo; if ((i >= 0 && i < len && sr.vals[i] === sr.vals[i]) || sr.texts.has(i)) any = true; }
     if (!any) blankMonths.push(m);
   }
   return { rows: yr.e - yr.s + 1, nums, sum, miss, blank, blankMonths };
@@ -678,23 +722,32 @@ function xmlEsc(s) {
 function strCell(s, style) {
   return `<c t="inlineStr"${style ? ` s="${style}"` : ''}><is><t xml:space="preserve">${xmlEsc(s)}</t></is></c>`;
 }
-function sheetXml(sr, yr, label) {
-  const out = [];
+function sheetXml(g, yr) {
+  const out = [], ser = g.series, cols = ser.map((s, j) => XLSX.utils.encode_col(j + 1));
   out.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">');
   out.push('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
-  out.push('<sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="18.5" customWidth="1"/><col min="2" max="2" width="16" customWidth="1"/></cols><sheetData>');
-  out.push(`<row r="1">${strCell('日時', 2)}${strCell(label, 2)}</row>`);
+  out.push(`<sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="18.5" customWidth="1"/><col min="2" max="${ser.length + 1}" width="16" customWidth="1"/></cols><sheetData>`);
+  out.push(`<row r="1">${strCell('日時', 2)}${ser.map(s => strCell(s.label, 2)).join('')}</row>`);
   // 日時は文字で書く（Excel の日時だと 24:00 が次の日の 0:00 になって、年の変わり目がまぎらわしいので）
   const p2 = n => (n < 10 ? '0' : '') + n;
   let r = 2, dayNo = null, dayStr = '';
   for (let t = yr.s; t <= yr.e; t++, r++) {
-    const i = t - sr.lo, v = sr.vals[i];
     let day = Math.floor(t / PER_DAY), min = (t - day * PER_DAY) * 10;
-    if (sr.end && min === 0) { day -= 1; min = 1440; }
+    if (g.end && min === 0) { day -= 1; min = 1440; }
     if (day !== dayNo) { const [y, m, d] = ymd(day); dayNo = day; dayStr = `${y}/${p2(m)}/${p2(d)} `; }
-    let b = '';
-    if (v === v) b = `<c><v>${v}</v></c>`;
-    else { const s = sr.texts.get(i); if (s !== undefined) b = strCell(s); }
+    // セルの番地（B2 など）は、前の列が空欄で位置がずれるときだけ書く（ファイルを軽くするため）
+    let b = '', next = 0;
+    for (let j = 0; j < ser.length; j++) {
+      const sr = ser[j], i = t - sr.lo;
+      if (i < 0 || i >= sr.vals.length) continue;
+      const v = sr.vals[i];
+      let cell = '';
+      if (v === v) cell = `><v>${v}</v></c>`;
+      else { const s = sr.texts.get(i); if (s !== undefined) cell = ` t="inlineStr"><is><t xml:space="preserve">${xmlEsc(s)}</t></is></c>`; }
+      if (!cell) continue;
+      b += (j === next ? '<c' : `<c r="${cols[j]}${r}"`) + cell;
+      next = j + 1;
+    }
     out.push(`<row r="${r}"><c t="inlineStr"><is><t>${dayStr}${p2(Math.floor(min / 60))}:${p2(min % 60)}</t></is></c>${b}</row>`);
   }
   out.push('</sheetData></worksheet>');
@@ -740,8 +793,8 @@ function fmtMm(v) { return v.toLocaleString('ja-JP', { maximumFractionDigits: 1,
 
 let lastUrl = null;
 async function make() {
-  const st = state.stations.get($('station').value);
-  if (!st || state.busy) return;
+  const list = matches();
+  if (!list.length || list.length > MAX_MATCH || state.busy) return;
   state.busy = true;
   $('make').disabled = true;
   const bar = $('makeBar');
@@ -751,10 +804,11 @@ async function make() {
   try {
     say('データをならべています', 0);
     await new Promise(r => setTimeout(r));
-    const sr = buildSeries(st.key);
-    const years = yearRanges(sr);
-    const sheetOf = yr => ({ name: String(yr.y), make: () => sheetXml(sr, yr, st.label) });
-    const base = `10分雨量_${fileSafe(st.label)}`;
+    const g = buildGroup(list);
+    const allYears = yearRanges(g), years = allYears.filter(yr => yearHasData(g, yr));
+    const skipped = allYears.filter(yr => !years.includes(yr)).map(yr => yr.y);
+    const sheetOf = yr => ({ name: String(yr.y), make: () => sheetXml(g, yr) });
+    const base = `10分雨量_${fileSafe($('keyword').value.trim())}`;
     const y0 = years[0].y, y1 = years[years.length - 1].y;
     let blob, name, note = '';
     if (years.length > 1 && document.querySelector('input[name=mode]:checked').value === 'files') {
@@ -785,12 +839,12 @@ async function make() {
     bar.hidden = true;
     $('makeStatus').innerHTML = `<b class="ok">できました</b>　${esc(name)}（${fmtSize(blob.size)}）<br>` + note
       + `<span class="small">保存されないときは <a href="${lastUrl}" download="${esc(name)}">ここを押す</a>。`
-      + (sr.end ? '日時は「その時刻までの 10 分間」の雨量です（1 日は 0:10〜24:00、1 年は 1/1 0:10〜12/31 24:00）。' : '日時は「その時刻からの 10 分間」の雨量です。')
+      + (g.end ? '日時は「その時刻までの 10 分間」の雨量です（1 日は 0:10〜24:00、1 年は 1/1 0:10〜12/31 24:00）。' : '日時は「その時刻からの 10 分間」の雨量です。')
       + '</span>'
-      + (sr.conflicts ? `<br><span class="warn">同じ日時に別の値が入っていたところが ${sr.conflicts} か所ありました（先に読んだファイルの値を使っています）。</span>` : '');
-    showResult(sr, years);
+      + (g.conflicts ? `<br><span class="warn">同じ日時に別の値が入っていたところが ${g.conflicts} か所ありました（先に読んだファイルの値を使っています）。</span>` : '');
+    if (skipped.length) $('makeStatus').innerHTML += `<br><span class="small">データがない年は作っていません：${skipped.join('・')}</span>`;
+    showResult(g, years);
     state.made = true;
-    state.lastKey = st.key;
   } catch (e) {
     bar.hidden = true;
     $('makeStatus').innerHTML = `<span class="warn">うまく作れませんでした：${esc(e.message || e)}</span>`;
@@ -799,16 +853,17 @@ async function make() {
   state.busy = false;
 }
 
-function showResult(sr, years) {
-  const rows = years.map(yr => {
+function showResult(g, years) {
+  const n = g.series.length;
+  const rows = years.map(yr => g.series.map((sr, j) => {
     const s = yearStats(sr, yr);
     const bm = s.blankMonths.length === 12 ? '1年ずっと' : s.blankMonths.map(m => `${m}月`).join('・');
-    return `<tr><td>${yr.y}</td><td>${tickText(yr.s, sr.end)}</td><td>${tickText(yr.e, sr.end)}</td>`
-      + `<td class="n">${s.rows.toLocaleString()}</td><td class="n">${fmtMm(s.sum)}</td>`
+    return '<tr>' + (j ? '' : `<td rowspan="${n}">${yr.y}</td><td rowspan="${n}">${tickText(yr.s, g.end)}</td><td rowspan="${n}">${tickText(yr.e, g.end)}</td><td class="n" rowspan="${n}">${(yr.e - yr.s + 1).toLocaleString()}</td>`)
+      + `<td>${esc(sr.label)}</td><td class="n">${fmtMm(s.sum)}</td>`
       + `<td class="n">${s.miss ? s.miss.toLocaleString() : ''}</td><td class="n">${s.blank ? s.blank.toLocaleString() : ''}</td>`
       + `<td class="blank${bm ? ' warn' : ''}">${bm}</td></tr>`;
-  });
-  $('resultWrap').innerHTML = '<table class="res"><thead><tr><th>シート</th><th>はじめ</th><th>おわり</th><th>行の数</th><th>雨量の合計 mm</th><th>欠測（--- など）</th><th>空欄</th><th>データがない月</th></tr></thead><tbody>'
+  }).join(''));
+  $('resultWrap').innerHTML = '<table class="res"><thead><tr><th>シート</th><th>はじめ</th><th>おわり</th><th>行の数</th><th>列</th><th>合計</th><th>欠測（--- など）</th><th>空欄</th><th>データがない月</th></tr></thead><tbody>'
     + rows.join('') + '</tbody></table>';
 }
 
@@ -818,7 +873,8 @@ $('pickFiles').onclick = () => $('fileInput').click();
 $('dirInput').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 $('fileInput').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
 $('make').onclick = make;
-$('station').onchange = updateModeRow;
+$('keyword').oninput = renderFound;
+$('found').onclick = e => { const b = e.target.closest('button[data-k]'); if (b) { $('keyword').value = b.dataset.k; renderFound(); } };
 $('resetLink').onclick = e => { e.preventDefault(); if (!state.busy) resetAll(); };
 
 const drop = $('drop');
